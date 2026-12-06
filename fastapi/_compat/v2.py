@@ -1,3 +1,4 @@
+import os
 import re
 import warnings
 from collections.abc import Sequence
@@ -470,9 +471,41 @@ def get_model_fields(model: type[BaseModel]) -> list[ModelField]:
     return model_fields
 
 
-@lru_cache
+DEFAULT_MODEL_FIELDS_CACHE_SIZE = 128
+
+
+def _get_model_fields_cache_size() -> int:
+    """Read the ``lru_cache`` size for model fields from the environment.
+
+    ``get_cached_model_fields`` keeps a bounded cache to avoid unbounded memory
+    growth when applications create model classes dynamically. The default of
+    128 entries is enough for most apps, but apps with more than 128 parameter
+    models need a larger cache so that ``ModelField`` objects stay identical
+    between the two traversals performed while generating the OpenAPI schema.
+    """
+    value = os.getenv("FASTAPI_MODEL_FIELDS_CACHE_SIZE")
+    if value is None:
+        return DEFAULT_MODEL_FIELDS_CACHE_SIZE
+    try:
+        size = int(value)
+    except ValueError:
+        return DEFAULT_MODEL_FIELDS_CACHE_SIZE
+    return size if size > 0 else DEFAULT_MODEL_FIELDS_CACHE_SIZE
+
+
+_model_fields_cache_size = _get_model_fields_cache_size()
+_model_fields_cache = lru_cache(maxsize=_model_fields_cache_size)(get_model_fields)
+
+
 def get_cached_model_fields(model: type[BaseModel]) -> list[ModelField]:
-    return get_model_fields(model)
+    global _model_fields_cache, _model_fields_cache_size
+
+    cache_size = _get_model_fields_cache_size()
+    if cache_size != _model_fields_cache_size:
+        _model_fields_cache = lru_cache(maxsize=cache_size)(get_model_fields)
+        _model_fields_cache_size = cache_size
+
+    return _model_fields_cache(model)
 
 
 # Duplicate of several schema functions from Pydantic v1 to make them compatible with
